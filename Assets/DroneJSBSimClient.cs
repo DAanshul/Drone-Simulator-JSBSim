@@ -6,12 +6,13 @@ using UnityEngine;
 
 public class DroneJSBSimClient : MonoBehaviour
 {
-    UdpClient client;
+    UdpClient recvClient;
+    UdpClient sendClient;
     int sendPort = 5052;     // Send controls to server on this port
     int recvPort = 5056;     // Receive telemetry from server on this port
 
     IPEndPoint remoteEndPoint;
-
+    public Transform model;
     // INPUTS
     float thrust;
     float pitch;
@@ -24,7 +25,8 @@ public class DroneJSBSimClient : MonoBehaviour
 
     void Start()
     {
-        client = new UdpClient(recvPort);
+        recvClient = new UdpClient(recvPort);       // receive telemetry
+        sendClient = new UdpClient();               
         remoteEndPoint = new IPEndPoint(IPAddress.Parse("127.0.0.1"), sendPort);
         Debug.Log($"[INIT] Listening on port {recvPort}, sending to port {sendPort}");
     }
@@ -47,18 +49,18 @@ public class DroneJSBSimClient : MonoBehaviour
 
         // Roll: A = -, D = +
         float newRoll = 0f;
-        if (Input.GetKey(KeyCode.A)) newRoll = -0.3f;
-        if (Input.GetKey(KeyCode.D)) newRoll = 0.3f;
+        if (Input.GetKey(KeyCode.A)) newRoll = -1f;
+        if (Input.GetKey(KeyCode.D)) newRoll = 1f;
 
         // Yaw: Q = -, E = +
         float newYaw = 0f;
-        if (Input.GetKey(KeyCode.Q)) newYaw = -0.3f;
-        if (Input.GetKey(KeyCode.E)) newYaw = 0.3f;
+        if (Input.GetKey(KeyCode.Q)) newYaw = -1f;
+        if (Input.GetKey(KeyCode.E)) newYaw = 1f;
 
         // Pitch: K = -, L = +
         float newPitch = 0f;
-        if (Input.GetKey(KeyCode.K)) newPitch = -0.3f;
-        if (Input.GetKey(KeyCode.L)) newPitch = 0.3f;
+        if (Input.GetKey(KeyCode.K)) newPitch = -1f;
+        if (Input.GetKey(KeyCode.L)) newPitch = 1f;
 
         // Log if any input changed
         if (Mathf.Abs(newThrust - thrust) > 0.01f || 
@@ -68,28 +70,32 @@ public class DroneJSBSimClient : MonoBehaviour
         {
             Debug.Log($"[INPUT] T={newThrust:F2} P={newPitch:F2} R={newRoll:F2} Y={newYaw:F2}");
         }
-
+        if(Input.GetKeyDown(KeyCode.J))
+        {
+          running = true;
+        }
         thrust = newThrust;
         pitch = newPitch;
         roll = newRoll;
         yaw = newYaw;
     }
 
+    bool running = false;
     void SendControls()
     {
-        var msg = new
-        {
-            thrust = thrust,
-            roll = roll,
-            pitch = pitch,
-            yaw = yaw
+        ControlMsg msg = new ControlMsg() {
+        thrust = thrust,
+        pitch = pitch,
+        roll = roll,
+        yaw = yaw,
+        running = running
         };
 
         try
         {
             string json = JsonUtility.ToJson(msg);
             byte[] bytes = Encoding.UTF8.GetBytes(json);
-            client.Send(bytes, bytes.Length, remoteEndPoint);
+            sendClient.Send(bytes, bytes.Length, remoteEndPoint);
             Debug.Log($"[SEND] {json} → {remoteEndPoint.Address}:{remoteEndPoint.Port}");
         }
         catch (Exception e)
@@ -100,12 +106,12 @@ public class DroneJSBSimClient : MonoBehaviour
 
     void ReceiveState()
     {
-        if (client.Available > 0)
+        if (recvClient.Available > 0)
         {
             try
             {
                 IPEndPoint ep = new IPEndPoint(IPAddress.Any, recvPort);
-                byte[] data = client.Receive(ref ep);
+                byte[] data = recvClient.Receive(ref ep);
 
                 string json = Encoding.UTF8.GetString(data);
                 Debug.Log($"[RCV] {json}");
@@ -126,9 +132,9 @@ public class DroneJSBSimClient : MonoBehaviour
 
                 simPos = new Vector3(state.x, state.z, state.y);
                 simEuler = new Vector3(
-                    Mathf.Rad2Deg * state.phi,
-                    Mathf.Rad2Deg * state.psi,
-                    Mathf.Rad2Deg * state.theta
+                    state.phi,
+                    state.psi,
+                    state.theta
                 );
             }
             catch (Exception e)
@@ -152,7 +158,7 @@ public class DroneJSBSimClient : MonoBehaviour
         }
 
         transform.position = simPos;
-        transform.rotation = Quaternion.Euler(simEuler);
+        model.rotation = Quaternion.Lerp(model.rotation, Quaternion.Euler(simEuler), .1f);
     }
 }
 
@@ -161,5 +167,11 @@ public class DroneState
 {
     public float x, y, z;
     public float phi, theta, psi;
-    public float p, q, r;
+    //public float p, q, r;
 }
+[Serializable]
+public class ControlMsg {
+    public float thrust, pitch, roll, yaw;
+    public bool running = false;
+}
+
